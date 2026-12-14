@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Personal RAG 知识库问答</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: #f5f6f8;
+      color: #1f2329;
+      height: 100vh;
+      display: flex;
+    }
+    /* 左侧知识库管理栏 */
+    .sidebar {
+      width: 280px;
+      background: #ffffff;
+      border-right: 1px solid #e5e6eb;
+      display: flex;
+      flex-direction: column;
+      padding: 18px;
+    }
+    .sidebar h2 { font-size: 16px; margin-bottom: 14px; }
+    .upload-box {
+      border: 1px dashed #c9cdd4;
+      border-radius: 8px;
+      padding: 12px;
+      text-align: center;
+      margin-bottom: 14px;
+      background: #fafbfc;
+    }
+    .upload-box input { width: 100%; font-size: 12px; margin-bottom: 8px; }
+    .btn {
+      background: #111827;
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      padding: 7px 14px;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    .btn:disabled { background: #9ca3af; cursor: not-allowed; }
+    .btn-ghost {
+      background: #f2f3f5;
+      color: #1f2329;
+      margin-top: auto;
+      width: 100%;
+    }
+    .doc-list { flex: 1; overflow-y: auto; list-style: none; margin-top: 6px; }
+    .doc-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 8px 10px;
+      border-radius: 6px;
+      background: #f7f8fa;
+      margin-bottom: 8px;
+      font-size: 13px;
+    }
+    .doc-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 165px; }
+    .doc-del { color: #e53e3e; cursor: pointer; border: none; background: none; font-size: 12px; }
+    .status { font-size: 12px; color: #6b7280; margin-top: 6px; min-height: 18px; }
+
+    /* 右侧聊天主区域 */
+    .main { flex: 1; display: flex; flex-direction: column; }
+    .header {
+      background: #fff;
+      border-bottom: 1px solid #e5e6eb;
+      padding: 14px 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .header span { font-size: 12px; color: #6b7280; }
+    .chat-box { flex: 1; overflow-y: auto; padding: 24px; display: flex; flex-direction: column; gap: 16px; }
+    .msg { max-width: 80%; padding: 12px 16px; border-radius: 10px; line-height: 1.65; font-size: 14px; white-space: pre-wrap; }
+    .msg.user { align-self: flex-end; background: #111827; color: #fff; }
+    .msg.ai { align-self: flex-start; background: #fff; border: 1px solid #e5e6eb; }
+    .rewrite-tag { font-size: 12px; color: #6b7280; margin-bottom: 6px; }
+    .citations { margin-top: 10px; border-top: 1px solid #f0f1f3; padding-top: 8px; }
+    .citations details { font-size: 12px; color: #4b5563; margin-top: 4px; }
+    .citations summary { cursor: pointer; font-weight: 600; color: #111827; }
+    .citations p { margin-top: 4px; padding: 6px 8px; background: #f9fafb; border-radius: 4px; }
+
+    .input-bar {
+      background: #fff;
+      border-top: 1px solid #e5e6eb;
+      padding: 14px 24px;
+      display: flex;
+      gap: 10px;
+    }
+    .input-bar input {
+      flex: 1;
+      padding: 10px 14px;
+      border: 1px solid #d1d5db;
+      border-radius: 8px;
+      font-size: 14px;
+      outline: none;
+    }
+    .input-bar input:focus { border-color: #111827; }
+  </style>
+</head>
+<body>
+  <!-- 左侧：文档上传与知识库管理 -->
+  <aside class="sidebar">
+    <h2>📚 知识库文档</h2>
+    <div class="upload-box">
+      <input type="file" id="fileInput" accept=".md,.txt,.pdf" />
+      <button class="btn" id="uploadBtn" onclick="uploadFile()">上传并入库</button>
+      <div class="status" id="uploadStatus"></div>
+    </div>
+    <ul class="doc-list" id="docList"></ul>
+    <button class="btn btn-ghost" onclick="newSession()">＋ 开启新多轮会话</button>
+  </aside>
+
+  <!-- 右侧：SSE 流式问答窗口 -->
+  <main class="main">
+    <header class="header">
+      <strong>Personal RAG 知识库问答系统</strong>
+      <span id="sessionLabel"></span>
+    </header>
+    <div class="chat-box" id="chatBox"></div>
+    <div class="input-bar">
+      <input id="queryInput" placeholder="输入问题（支持多轮代词追问），回车发送..." onkeydown="if(event.key==='Enter') sendQuery()" />
+      <button class="btn" id="sendBtn" onclick="sendQuery()">发送</button>
+    </div>
+  </main>
+
+  <script>
+    let sessionId = "s_" + Date.now();
+    document.getElementById("sessionLabel").textContent = "会话 ID：" + sessionId;
+
+    // 1. 拉取知识库文档列表
+    async function loadDocs() {
+      const res = await fetch("/docs_list");
+      const data = await res.json();
+      const ul = document.getElementById("docList");
+      ul.innerHTML = "";
+      for (const [name, count] of Object.entries(data.docs || {})) {
+        const li = document.createElement("li");
+        li.className = "doc-item";
+        li.innerHTML = `
+          <span class="doc-name" title="${name}">${name} (${count}块)</span>
+          <button class="doc-del" onclick="deleteDoc('${encodeURIComponent(name)}')">删除</button>
+        `;
+        ul.appendChild(li);
+      }
+    }
+
+    // 2. 上传文档（FormData → POST /upload）
+    async function uploadFile() {
+      const file = document.getElementById("fileInput").files[0];
+      if (!file) return alert("请先选择一个 .md / .txt / .pdf 文件");
+      const btn = document.getElementById("uploadBtn");
+      const status = document.getElementById("uploadStatus");
+      btn.disabled = true;
+      status.textContent = "正在切分向量化入库...";
+      try {
+        const form = new FormData();
+        form.append("file", file);
+        const res = await fetch("/upload", { method: "POST", body: form });
+        const data = await res.json();
+        status.textContent = res.ok ? `已入库：${data.source} (${data.chunks}块)` : `失败：${data.detail}`;
+        await loadDocs();
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    // 3. 删除文档
+    async function deleteDoc(encodedName) {
+      if (!confirm("确定删除这篇文档吗？")) return;
+      await fetch(`/docs/${encodedName}`, { method: "DELETE" });
+      await loadDocs();
+    }
+
+    // 4. 开启新会话（重置 sessionId，隔离多轮上下文）
+    function newSession() {
+      sessionId = "s_" + Date.now();
+      document.getElementById("sessionLabel").textContent = "会话 ID：" + sessionId;
+      document.getElementById("chatBox").innerHTML = "";
+    }
+
+    // 5. ★ 核心：fetch + ReadableStream 消费 POST /chat/stream SSE 流
+    async function sendQuery() {
+      const input = document.getElementById("queryInput");
+      const sendBtn = document.getElementById("sendBtn");
+      const query = input.value.trim();
+      if (!query || sendBtn.disabled) return;
+
+      const chatBox = document.getElementById("chatBox");
+      chatBox.insertAdjacentHTML("beforeend", `<div class="msg user">${escapeHtml(query)}</div>`);
+      input.value = "";
+      sendBtn.disabled = true;
+
+      // 创建 AI 回复气泡容器
+      const aiMsg = document.createElement("div");
+      aiMsg.className = "msg ai";
+      aiMsg.innerHTML = `<div class="rewrite-tag"></div><div class="answer">思考中...</div><div class="citations"></div>`;
+      chatBox.appendChild(aiMsg);
+      chatBox.scrollTop = chatBox.scrollHeight;
+
+      const rewriteEl = aiMsg.querySelector(".rewrite-tag");
+      const answerEl = aiMsg.querySelector(".answer");
+      const citEl = aiMsg.querySelector(".citations");
+
+      try {
+        const res = await fetch("/chat/stream", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ query, session_id: sessionId }),
+        });
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder("utf-8");
+        let buffer = "";
+        let firstToken = true;
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+
+          const parts = buffer.split("\n\n");
+          buffer = parts.pop();
+
+          for (const part of parts) {
+            if (!part.startsWith("data:")) continue;
+            const event = JSON.parse(part.slice(5).trim());
+
+            if (event.type === "meta") {
+              const rq = event.rewritten_query || "";
+              if (rq && rq !== query) {
+                rewriteEl.textContent = `🔍 多轮检索改写：${rq}`;
+              }
+              if (event.citations && event.citations.length > 0) {
+                citEl.innerHTML = event.citations.map(c => `
+                  <details>
+                    <summary>[${c.index}] ${escapeHtml(c.source)}（第 ${c.chunk_idx} 块 · 分数 ${Number(c.score).toFixed(3)}）</summary>
+                    <p>${escapeHtml(c.text)}</p>
+                  </details>
+                `).join("");
+              }
+            } else if (event.type === "token") {
+              if (firstToken) { answerEl.textContent = ""; firstToken = false; }
+              answerEl.textContent += event.content;
+              chatBox.scrollTop = chatBox.scrollHeight;
+            } else if (event.type === "error") {
+              answerEl.textContent = `[错误] ${event.message}`;
+            }
+          }
+        }
+      } catch (e) {
+        answerEl.textContent = `[请求失败] ${e}`;
+      } finally {
+        sendBtn.disabled = false;
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, s => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[s]));
+    }
+
+    loadDocs();
+  </script>
+</body>
+</html>
