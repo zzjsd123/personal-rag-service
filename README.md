@@ -2,7 +2,7 @@
 
 一个从零工程化落地的**云原生多轮 RAG 知识库问答系统**，集成了云端 Milvus 幂等持久化、TF-IDF + 语义向量双路混合检索、RRF 倒数排名融合、本地 ONNX Cross-Encoder 二阶段精排、双级拒答门禁、多轮 Query 改写、`[1][2]` 引用溯源、FastAPI SSE 流式输出、零依赖单文件 Web 前端与 Docker 容器化部署。
 
-- **在线公网体验（魔搭创空间）**：https://modelscope.cn/studios/asdzxccbjing/personal-rag-v2
+- **在线公网体验（魔搭创空间）**：https://modelscope.cn/studios/asdzxccbjjng/personal-rag-v2
 
 ---
 
